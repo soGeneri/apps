@@ -126,6 +126,11 @@ def main(config):
     api_onecall_key = config.get("api_v3", "")
     api_v2_key = config.get("api_v2", config.get("api", ""))  # fallback to original field for backward compatibility
 
+    # Pixeltron: the server answers OpenWeather requests itself (from MET
+    # Norway), so the key is never checked. Without any key, use a stand-in.
+    if not api_onecall_key and not api_v2_key:
+        api_v2_key = "pixeltron"
+
     cache_mins_str = config.str("cache_mins", str(DEFAULT_CACHE_MINS))
     cache_mins = int(cache_mins_str) if cache_mins_str.isdigit() else DEFAULT_CACHE_MINS
     cache_sec = cache_mins * 60
