@@ -13,7 +13,7 @@ load("images/plex_icon.jpg", PLEX_ICON_ASSET = "file")
 load("random.star", "random")
 load("render.star", "render")
 load("schema.star", "schema")
-load("time.star", "time")
+load("time.star", "time")  # Used by the start time option
 
 PLEX_BANNER = PLEX_BANNER_ASSET.readall()
 PLEX_BANNER_PORTRAIT = PLEX_BANNER_PORTRAIT_ASSET.readall()
@@ -22,10 +22,16 @@ PLEX_ICON = PLEX_ICON_ASSET.readall()
 MAX_TEXT_LENGTH = 1000
 GET_TOP = 15
 
+# Only ask Plex for the most recent items; large servers can return a response too big to read
+FETCH_LIMIT = 100
+LIMIT_PARAMS = "X-Plex-Container-Start=0&X-Plex-Container-Size=" + str(FETCH_LIMIT)
+
 def main(config):
     plex_server_url = config.str("plex_server_url", "")
     plex_token = config.str("plex_token", "")
     show_heading = config.bool("show_heading", True)
+    show_start_time = config.bool("show_start_time", False)
+    timezone = config.get("$tz", time.tz())
     show_only_artwork = config.bool("show_only_artwork", False)
     heading_color = config.str("heading_color", "#FFA500")
     font_color = config.str("font_color", "#FFFFFF")
@@ -37,6 +43,8 @@ def main(config):
     filter_tv = config.bool("filter_tv", True)
     filter_music = config.bool("filter_music", True)
     show_playing = config.bool("show_playing", False)
+    show_username = config.bool("show_username", False)
+    username_color = config.str("username_color", "#00BFFF")
     fit_screen = config.bool("fit_screen", True)
     debug_output = config.bool("debug_output", False)
 
@@ -52,10 +60,10 @@ def main(config):
         plex_endpoints.append({"title": "Playing", "endpoint": "/status/sessions", "id": 1})
 
     if show_added == True:
-        plex_endpoints.append({"title": "Added", "endpoint": "/library/recentlyAdded", "id": 2})
+        plex_endpoints.append({"title": "Added", "endpoint": "/library/recentlyAdded?" + LIMIT_PARAMS, "id": 2})
 
     if show_recent == True:
-        plex_endpoints.append({"title": "Played", "endpoint": "/status/sessions/history/all?sort=viewedAt:desc", "id": 3})
+        plex_endpoints.append({"title": "Played", "endpoint": "/status/sessions/history/all?sort=viewedAt:desc&" + LIMIT_PARAMS, "id": 3})
 
     if show_library == True:
         plex_endpoints.append({"title": "Library", "endpoint": "/library/sections", "id": 4})
@@ -76,18 +84,22 @@ def main(config):
         print("CONFIG - show_recent: " + str(show_recent))
         print("CONFIG - show_added: " + str(show_added))
         print("CONFIG - show_playing: " + str(show_playing))
+        print("CONFIG - show_username: " + str(show_username))
         print("CONFIG - filter_movie: " + str(filter_movie))
         print("CONFIG - filter_tv: " + str(filter_tv))
         print("CONFIG - filter_music: " + str(filter_music))
         print("CONFIG - show_heading: " + str(show_heading))
+        print("CONFIG - show_start_time: " + str(show_start_time))
+        print("CONFIG - timezone: " + timezone)
         print("CONFIG - show_only_artwork: " + str(show_only_artwork))
         print("CONFIG - heading_color: " + heading_color)
         print("CONFIG - font_color: " + font_color)
+        print("CONFIG - username_color: " + username_color)
         print("CONFIG - fit_screen: " + str(fit_screen))
 
-    return get_text(plex_server_url, plex_token, endpoint_map, debug_output, fit_screen, filter_movie, filter_tv, filter_music, show_heading, show_only_artwork, show_summary, heading_color, font_color, ttl_seconds)
+    return get_text(plex_server_url, plex_token, endpoint_map, debug_output, fit_screen, filter_movie, filter_tv, filter_music, show_heading, show_only_artwork, show_summary, show_username, username_color, show_start_time, timezone, heading_color, font_color, ttl_seconds)
 
-def get_text(plex_server_url, plex_token, endpoint_map, debug_output, fit_screen, filter_movie, filter_tv, filter_music, show_heading, show_only_artwork, show_summary, heading_color, font_color, ttl_seconds):
+def get_text(plex_server_url, plex_token, endpoint_map, debug_output, fit_screen, filter_movie, filter_tv, filter_music, show_heading, show_only_artwork, show_summary, show_username, username_color, show_start_time, timezone, heading_color, font_color, ttl_seconds):
     base_url = plex_server_url
     if base_url.endswith("/"):
         base_url = base_url[0:len(base_url) - 1]
@@ -271,6 +283,14 @@ def get_text(plex_server_url, plex_token, endpoint_map, debug_output, fit_screen
 
                                 header_text = header_text.strip()
 
+                                # Add when playback started
+                                if show_start_time and (endpoint_map["id"] == 1 or endpoint_map["id"] == 3):
+                                    start_time_text = get_start_time_text(metadata_list[random_index], endpoint_map["id"], timezone)
+                                    if len(start_time_text) > 0:
+                                        header_text = (header_text + " " + start_time_text).strip()
+                                    if debug_output:
+                                        print("start_time_text: " + start_time_text)
+
                                 if debug_output:
                                     print("header_text: " + header_text)
 
@@ -354,6 +374,15 @@ def get_text(plex_server_url, plex_token, endpoint_map, debug_output, fit_screen
                                     body_text = body_text[0:MAX_TEXT_LENGTH] + "..."
                                     print("Body text truncated")
 
+                                # Find the Plex user playing (or who played) the media
+                                username_text = ""
+                                if show_username and (endpoint_map["id"] == 1 or endpoint_map["id"] == 3):
+                                    username = get_username(metadata_list[random_index], base_url, debug_output, headerMap)
+                                    if len(username) > 0:
+                                        username_text = "by " + username
+                                    if debug_output:
+                                        print("username: " + username)
+
                                 # Find art
                                 image_map = find_valid_image(metadata_list[random_index], base_url, debug_output, headerMap, show_summary, ttl_seconds)
                                 img = image_map["img"]
@@ -411,12 +440,14 @@ def get_text(plex_server_url, plex_token, endpoint_map, debug_output, fit_screen
                                 if show_summary:
                                     marquee_text_array = [
                                         {"type": "heading", "message": header_text, "color": "#FFFFFF"},
+                                        {"type": "user", "message": username_text, "color": username_color},
                                         {"type": "title", "message": title_text, "color": heading_color},
                                         {"type": "body", "message": body_text, "color": font_color},
                                     ]
                                 else:
                                     marquee_text_array = [
                                         {"type": "heading", "message": header_text, "color": heading_color},
+                                        {"type": "user", "message": username_text, "color": username_color},
                                         {"type": "body", "message": body_text, "color": font_color},
                                     ]
 
@@ -465,6 +496,61 @@ def get_text(plex_server_url, plex_token, endpoint_map, debug_output, fit_screen
             display_message_string = "Check API URL & key for " + endpoint_map["title"]
 
     return display_message(debug_output, [{"message": display_message_string, "color": "#FF0000"}])
+
+def get_start_time_text(metadata, endpoint_id, timezone):
+    start = None
+    if endpoint_id == 3:
+        # History items record when the item was viewed
+        viewed_at = metadata.get("viewedAt")
+        if type(viewed_at) == "int" or type(viewed_at) == "float":
+            start = time.from_timestamp(int(viewed_at))
+    elif endpoint_id == 1:
+        # Sessions only report how far into the item playback is, so work back from now
+        view_offset = metadata.get("viewOffset")
+        if type(view_offset) == "int" or type(view_offset) == "float":
+            start = time.now() - time.parse_duration(str(int(view_offset)) + "ms")
+
+    if start == None:
+        return ""
+
+    start = start.in_location(timezone)
+    now = time.now().in_location(timezone)
+    if start.format("2006-01-02") == now.format("2006-01-02"):
+        return start.format("3:04PM")
+    return start.format("1/2 3:04PM")
+
+def get_username(metadata, base_url, debug_output, headerMap):
+    # Now playing sessions include the user directly
+    user = metadata.get("User")
+    if type(user) == "dict":
+        title = user.get("title", "")
+        if type(title) == "string" and len(title.strip()) > 0:
+            return title.strip()
+
+    # History items only include an account ID, so look it up in the server's accounts
+    account_id = metadata.get("accountID")
+    if account_id == None:
+        return ""
+
+    accounts_content = get_data(base_url + "/accounts", debug_output, headerMap, 3600)
+    if accounts_content == None:
+        return ""
+
+    accounts_output = json.decode(accounts_content, None)
+    if type(accounts_output) != "dict":
+        return ""
+
+    accounts = accounts_output.get("MediaContainer", {}).get("Account", [])
+    if type(accounts) != "list":
+        return ""
+
+    for account in accounts:
+        if type(account) == "dict" and str(account.get("id", "")) == str(account_id):
+            name = account.get("name", "")
+            if type(name) == "string":
+                return name.strip()
+
+    return ""
 
 def find_valid_image(metadata, base_url, debug_output, headerMap, show_summary, ttl_seconds):
     img = None
@@ -605,6 +691,7 @@ def render_marquee(show_only_artwork, message_array, image, show_summary, debug_
     for_break = False
     heading_lines = 0
     title_lines = 0
+    user_lines = 0
     body_lines = 0
     for message in message_array:
         if show_summary == False:
@@ -641,6 +728,10 @@ def render_marquee(show_only_artwork, message_array, image, show_summary, debug_
                 title_lines = calculate_lines(output_text, 10)
                 if debug_output:
                     print("title_lines: " + str(title_lines))
+            elif message["type"] == "user":
+                user_lines = calculate_lines(output_text, 10)
+                if debug_output:
+                    print("user_lines: " + str(user_lines))
             elif message["type"] == "body":
                 body_lines = calculate_lines(output_text, 10)
                 if debug_output:
@@ -654,7 +745,8 @@ def render_marquee(show_only_artwork, message_array, image, show_summary, debug_
         print("Marquee text: " + full_message)
 
     if show_summary and show_only_artwork == False:
-        marquee_height = 32 + ((heading_lines + title_lines + body_lines) - ((heading_lines + title_lines + body_lines) * 0.62))
+        total_lines = heading_lines + title_lines + user_lines + body_lines
+        marquee_height = 32 + (total_lines - (total_lines * 0.62))
 
         children = [
             render.Column(
@@ -892,6 +984,13 @@ def get_schema():
                 icon = "eye",
                 default = True,
             ),
+            schema.Toggle(
+                id = "show_start_time",
+                name = "Show start time",
+                desc = "Show when playback started in the heading. Applies to playing and played.",
+                icon = "clock",
+                default = False,
+            ),
             schema.Text(
                 id = "heading_color",
                 name = "Heading color",
@@ -961,6 +1060,20 @@ def get_schema():
                 desc = "Show now playing.",
                 icon = "play",
                 default = False,
+            ),
+            schema.Toggle(
+                id = "show_username",
+                name = "Show username",
+                desc = "Show the Plex username of who is playing or played the media. Applies to playing and played.",
+                icon = "user",
+                default = False,
+            ),
+            schema.Text(
+                id = "username_color",
+                name = "Username color",
+                desc = "Username color using Hex color codes. eg, `#00BFFF`.",
+                icon = "paintbrush",
+                default = "#00BFFF",
             ),
             schema.Toggle(
                 id = "filter_movie",
